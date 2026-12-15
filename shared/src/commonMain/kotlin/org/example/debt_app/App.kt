@@ -1,20 +1,50 @@
 package org.example.debt_app
 
-import data.DebtRepository
-import data.StorageProvider
-import domain.Debt
-import domain.Merchant
-import util.formatMoney
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,8 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
+import data.DebtRepository
+import data.StorageProvider
+import domain.Debt
+import domain.Merchant
+import util.formatMoney
 import kotlin.random.Random
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 
 enum class DebtFilter(val label: String) { ACTIVE("Por pagar"), SETTLED("Saldadas"), ALL("Todas") }
 
@@ -32,6 +67,7 @@ enum class DebtFilter(val label: String) { ACTIVE("Por pagar"), SETTLED("Saldada
 fun App() {
     MaterialTheme {
         var filter by remember { mutableStateOf(DebtFilter.ACTIVE) }
+        var selectedPerson by remember { mutableStateOf<String?>(null) }
         var showForm by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<Debt?>(null) }
         var toDelete by remember { mutableStateOf<Debt?>(null) }
@@ -42,7 +78,11 @@ fun App() {
             DebtFilter.ACTIVE -> active
             DebtFilter.SETTLED -> all.filter { it.isSettled }
             DebtFilter.ALL -> all
+        }.let { list ->
+            if (selectedPerson != null) list.filter { it.person == selectedPerson } else list
         }
+
+        val people = DebtRepository.getPeople()
 
         Scaffold(
             topBar = {
@@ -61,7 +101,28 @@ fun App() {
             }
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
-                Summary(active)
+                Summary(active, selectedPerson)
+
+                if (people.isNotEmpty()) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedPerson == null,
+                            onClick = { selectedPerson = null },
+                            label = { Text("Todos") }
+                        )
+                        people.forEach { person ->
+                            FilterChip(
+                                selected = selectedPerson == person,
+                                onClick = { selectedPerson = if (selectedPerson == person) null else person },
+                                label = { Text(person) }
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -74,6 +135,7 @@ fun App() {
                         )
                     }
                 }
+
                 if (visible.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("No hay deudas aquí 🎉", style = MaterialTheme.typography.titleMedium)
@@ -83,7 +145,8 @@ fun App() {
                         items(visible, key = { it.id }) { debt ->
                             DebtCard(
                                 debt = debt,
-                                onPay = { DebtRepository.pay(debt.id) },
+                                onPayInstallment = { DebtRepository.payInstallment(debt.id) },
+                                onPayAmount = { amount -> DebtRepository.payAmount(debt.id, amount) },
                                 onPayAll = { DebtRepository.payAll(debt.id) },
                                 onEdit = { editing = debt; showForm = true },
                                 onDelete = { toDelete = debt }
@@ -97,6 +160,7 @@ fun App() {
         if (showForm) {
             DebtFormDialog(
                 initial = editing,
+                people = people,
                 onDismiss = { showForm = false },
                 onSave = { d ->
                     if (editing == null) DebtRepository.add(d) else DebtRepository.update(d)
@@ -109,6 +173,7 @@ fun App() {
             AlertDialog(
                 onDismissRequest = { toDelete = null },
                 title = { Text("¿Borrar \"${d.description}\"?") },
+                text = { Text("De ${d.person}") },
                 confirmButton = {
                     TextButton(onClick = { DebtRepository.delete(d.id); toDelete = null }) {
                         Text("Borrar", color = MaterialTheme.colorScheme.error)
@@ -121,11 +186,16 @@ fun App() {
 }
 
 @Composable
-private fun Summary(active: List<Debt>) {
+private fun Summary(active: List<Debt>, selectedPerson: String?) {
+    val filtered = if (selectedPerson != null) active.filter { it.person == selectedPerson } else active
+    val totalPending = filtered.sumOf { it.remainingAmount }
+    val monthlyPayment = filtered.sumOf { if (it.interestFree) it.perInstallment else 0.0 }
+    val settledCount = DebtRepository.debts.count { it.isSettled && (selectedPerson == null || it.person == selectedPerson) }
+
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        SummaryCard("Por pagar", "$" + formatMoney(active.sumOf { it.remainingAmount }), Modifier.weight(1f))
-        SummaryCard("Pago mensual", "$" + formatMoney(active.sumOf { it.perInstallment }), Modifier.weight(1f))
-        SummaryCard("Saldadas", DebtRepository.debts.count { it.isSettled }.toString(), Modifier.weight(1f))
+        SummaryCard("Por pagar", "$" + formatMoney(totalPending), Modifier.weight(1f))
+        SummaryCard("Pago mensual", "$" + formatMoney(monthlyPayment), Modifier.weight(1f))
+        SummaryCard("Saldadas", settledCount.toString(), Modifier.weight(1f))
     }
 }
 
@@ -141,32 +211,38 @@ private fun SummaryCard(title: String, value: String, modifier: Modifier = Modif
 
 @Composable
 private fun StatusChip(settled: Boolean) {
-    Surface(
-        color = if (settled)
-            MaterialTheme.colorScheme.tertiaryContainer
-        else
-            MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(50)
+    val color = if (settled) MaterialTheme.colorScheme.tertiaryContainer
+    else MaterialTheme.colorScheme.errorContainer
+    val textColor = if (settled) MaterialTheme.colorScheme.onTertiaryContainer
+    else MaterialTheme.colorScheme.onErrorContainer
+
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = if (settled) "Saldada ✅" else "Vigente",
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(
-                horizontal = 10.dp,
-                vertical = 4.dp
-            )
+            color = textColor
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DebtCard(
     debt: Debt,
-    onPay: () -> Unit,
+    onPayInstallment: () -> Unit,
+    onPayAmount: (Double) -> Unit,
     onPayAll: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var amountInput by remember { mutableStateOf("") }
+
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -175,36 +251,112 @@ private fun DebtCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(debt.description, style = MaterialTheme.typography.titleMedium)
-                    Text(debt.merchant.label, style = MaterialTheme.typography.bodySmall)
+                    Text("${debt.person} • ${debt.merchant.label}", style = MaterialTheme.typography.bodySmall)
                 }
                 StatusChip(debt.isSettled)
             }
+
             LinearProgressIndicator(
                 progress = { debt.progress },
                 modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp))
             )
-            Text(
-                "Cuota: $" + formatMoney(debt.perInstallment) + " / mes",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                if (debt.isSettled) "Total pagado: $" + formatMoney(debt.totalAmount) + " 🎉"
-                else "Faltan ${debt.remainingInstallments} meses • $" + formatMoney(debt.remainingAmount),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                "${debt.installmentsPaid}/${debt.installments} pagos • inicia ${debt.startMonth}" +
-                        (if (debt.interestFree) " • MSI" else " • con interés"),
-                style = MaterialTheme.typography.bodySmall
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!debt.isSettled) {
-                    Button(onClick = onPay) { Text("Abonar") }
-                    TextButton(onClick = onPayAll) { Text("Pagar todo") }
+
+            if (debt.interestFree) {
+                Text(
+                    "Cuota: $" + formatMoney(debt.perInstallment) + " / mes",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    if (debt.isSettled) "Total pagado: $" + formatMoney(debt.totalAmount) + " 🎉"
+                    else "Faltan ${debt.remainingInstallments} meses • $" + formatMoney(debt.remainingAmount),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "${debt.installmentsPaid}/${debt.installments} pagos • inicia ${debt.startMonth} • MSI",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                Text(
+                    "Pagado: $" + formatMoney(debt.amountPaid) + " / $" + formatMoney(debt.totalAmount),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    if (debt.isSettled) "¡Completamente saldada! 🎉"
+                    else "Falta: $" + formatMoney(debt.remainingAmount),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Inicia ${debt.startMonth}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            if (!debt.isSettled) {
+                HorizontalDivider()
+
+                if (debt.interestFree) {
+                    // MSI: puede abonar por cuota O por monto exacto
+                    Text("Abonar:", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onPayInstallment) {
+                            Text("1 cuota ($" + formatMoney(debt.perInstallment) + ")")
+                        }
+
+                        OutlinedTextField(
+                            value = amountInput,
+                            onValueChange = { amountInput = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                            label = { Text("Monto") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).height(56.dp)
+                        )
+                        Button(
+                            onClick = {
+                                val amount = amountInput.replace(",", ".").toDoubleOrNull()
+                                if (amount != null && amount > 0) {
+                                    onPayAmount(amount)
+                                    amountInput = ""
+                                }
+                            },
+                            enabled = amountInput.replace(",", ".").toDoubleOrNull()?.let { it > 0 } == true
+                        ) { Text("Abonar") }
+                    }
+                } else {
+                    // Deuda normal: solo por monto
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = amountInput,
+                            onValueChange = { amountInput = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                            label = { Text("Monto a abonar") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).height(56.dp)
+                        )
+                        Button(
+                            onClick = {
+                                val amount = amountInput.replace(",", ".").toDoubleOrNull()
+                                if (amount != null && amount > 0) {
+                                    onPayAmount(amount)
+                                    amountInput = ""
+                                }
+                            },
+                            enabled = amountInput.replace(",", ".").toDoubleOrNull()?.let { it > 0 } == true
+                        ) { Text("Abonar") }
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onEdit) { Text("Editar") }
-                TextButton(onClick = onDelete) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onPayAll) { Text("Pagar todo") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onEdit) { Text("Editar") }
+                    TextButton(onClick = onDelete) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onEdit) { Text("Editar") }
+                    TextButton(onClick = onDelete) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+                }
             }
         }
     }
@@ -214,20 +366,24 @@ private fun DebtCard(
 @Composable
 private fun DebtFormDialog(
     initial: Debt?,
+    people: List<String>,
     onDismiss: () -> Unit,
     onSave: (Debt) -> Unit
 ) {
     var description by remember { mutableStateOf(initial?.description ?: "") }
+    var person by remember { mutableStateOf(initial?.person ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: Merchant.MERCADO_LIBRE) }
     var amount by remember { mutableStateOf(initial?.totalAmount?.toString() ?: "") }
     var installments by remember { mutableStateOf(initial?.installments?.toString() ?: "") }
     var startMonth by remember { mutableStateOf(initial?.startMonth ?: StorageProvider.currentMonth()) }
     var interestFree by remember { mutableStateOf(initial?.interestFree ?: true) }
     var menuOpen by remember { mutableStateOf(false) }
+    var personMenuOpen by remember { mutableStateOf(false) }
+    var personInput by remember { mutableStateOf("") }
 
     val amountValue = amount.replace(",", ".").toDoubleOrNull()
     val installmentsValue = installments.toIntOrNull()
-    val valid = description.isNotBlank() && amountValue != null && amountValue > 0 &&
+    val valid = description.isNotBlank() && person.trim().length >= 2 && amountValue != null && amountValue > 0 &&
             installmentsValue != null && installmentsValue >= 1
 
     AlertDialog(
@@ -244,36 +400,76 @@ private fun DebtFormDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Box {
+                // Selector de persona con ExposedDropdownMenu
+                ExposedDropdownMenuBox(
+                    expanded = personMenuOpen,
+                    onExpandedChange = { personMenuOpen = !personMenuOpen }
+                ) {
+                    OutlinedTextField(
+                        value = person.ifEmpty { "Seleccionar persona" },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Persona") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = personMenuOpen) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = personMenuOpen,
+                        onDismissRequest = { personMenuOpen = false }
+                    ) {
+                        people.forEach { p ->
+                            DropdownMenuItem(
+                                text = { Text(p) },
+                                onClick = { person = p; personMenuOpen = false }
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("+ Agregar nueva") },
+                            onClick = { person = ""; personMenuOpen = false }
+                        )
+                    }
+                }
+
+                // Si eligió "Agregar nueva" o está vacío, mostrar campo de texto
+                if (person.isEmpty() || !people.contains(person)) {
+                    OutlinedTextField(
+                        personInput, { personInput = it },
+                        label = { Text("Nombre de la persona (mín. 2 caracteres)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = {
+                        if (personInput.trim().length >= 2) {
+                            person = personInput.trim()
+                            personInput = ""
+                        }
+                    }, enabled = personInput.trim().length >= 2) {
+                        Text("Guardar persona")
+                    }
+                }
+
+                // Selector de tienda con ExposedDropdownMenu
+                ExposedDropdownMenuBox(
+                    expanded = menuOpen,
+                    onExpandedChange = { menuOpen = !menuOpen }
+                ) {
                     OutlinedTextField(
                         value = merchant.label,
                         onValueChange = {},
                         readOnly = true,
-                        label = {
-                            Text("Tienda")
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                menuOpen = true
-                            }
+                        label = { Text("Tienda") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuOpen) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                     )
-
-                    DropdownMenu(
+                    ExposedDropdownMenu(
                         expanded = menuOpen,
-                        onDismissRequest = {
-                            menuOpen = false
-                        }
+                        onDismissRequest = { menuOpen = false }
                     ) {
                         Merchant.entries.forEach { m ->
                             DropdownMenuItem(
-                                text = {
-                                    Text(m.label)
-                                },
-                                onClick = {
-                                    merchant = m
-                                    menuOpen = false
-                                }
+                                text = { Text(m.label) },
+                                onClick = { merchant = m; menuOpen = false }
                             )
                         }
                     }
@@ -293,11 +489,13 @@ private fun DebtFormDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
                 OutlinedTextField(
                     startMonth, { startMonth = it },
                     label = { Text("Primer pago (AAAA-MM)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(interestFree, { interestFree = it })
                     Spacer(Modifier.width(8.dp))
@@ -309,11 +507,12 @@ private fun DebtFormDialog(
             TextButton(enabled = valid, onClick = {
                 val base = initial ?: Debt(
                     id = Random.nextLong(1, Long.MAX_VALUE).toString(16),
-                    description = "", totalAmount = 0.0, installments = 1
+                    description = "", person = "", totalAmount = 0.0, installments = 1
                 )
                 onSave(
                     base.copy(
                         description = description.trim(),
+                        person = person.trim(),
                         merchant = merchant,
                         totalAmount = amountValue!!,
                         installments = installmentsValue!!,

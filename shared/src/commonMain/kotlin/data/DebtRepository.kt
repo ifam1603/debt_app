@@ -1,9 +1,9 @@
 package data
 
+
 import androidx.compose.runtime.mutableStateListOf
 import domain.Debt
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 object DebtRepository {
@@ -32,7 +32,7 @@ object DebtRepository {
 
     fun delete(id: String) { if (_debts.removeAll { it.id == id }) persist() }
 
-    fun pay(id: String, count: Int = 1) {
+    fun payInstallment(id: String, count: Int = 1) {
         val i = _debts.indexOfFirst { it.id == id }
         if (i >= 0) {
             val d = _debts[i]
@@ -41,5 +41,27 @@ object DebtRepository {
         }
     }
 
-    fun payAll(id: String) = pay(id, Int.MAX_VALUE)
+    fun payAmount(id: String, amount: Double) {
+        val i = _debts.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            val d = _debts[i]
+            _debts[i] = d.copy(amountPaid = (d.amountPaid + amount).coerceAtMost(d.totalAmount))
+            persist()
+        }
+    }
+
+    fun payAll(id: String) {
+        val i = _debts.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            val d = _debts[i]
+            _debts[i] = if (d.interestFree) {
+                d.copy(installmentsPaid = d.installments)
+            } else {
+                d.copy(amountPaid = d.totalAmount)
+            }
+            persist()
+        }
+    }
+
+    fun getPeople(): List<String> = _debts.map { it.person }.distinct().sorted()
 }
