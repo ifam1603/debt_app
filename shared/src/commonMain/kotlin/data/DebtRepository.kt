@@ -64,4 +64,7 @@ object DebtRepository {
     }
 
     fun getPeople(): List<String> = _debts.map { it.person }.distinct().sorted()
+
+    fun getExpenseTypes(): List<String> =
+        _debts.map { it.expenseType }.filter { it.isNotBlank() }.distinct().sorted()
 }

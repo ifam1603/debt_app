@@ -25,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
@@ -44,7 +45,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.toString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,10 +55,8 @@ import androidx.compose.ui.unit.sp
 import data.DebtRepository
 import data.StorageProvider
 import domain.Debt
-import domain.Merchant
 import util.formatMoney
 import kotlin.random.Random
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 
 enum class DebtFilter(val label: String) { ACTIVE("Por pagar"), SETTLED("Saldadas"), ALL("Todas") }
 
@@ -83,11 +81,12 @@ fun App() {
         }
 
         val people = DebtRepository.getPeople()
+        val expenseTypes = DebtRepository.getExpenseTypes()
 
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("💰 Deudas Familia", fontWeight = FontWeight.Bold) },
+                    title = { Text("Finanzas ", fontWeight = FontWeight.Bold) },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -161,6 +160,7 @@ fun App() {
             DebtFormDialog(
                 initial = editing,
                 people = people,
+                expenseTypes = expenseTypes,
                 onDismiss = { showForm = false },
                 onSave = { d ->
                     if (editing == null) DebtRepository.add(d) else DebtRepository.update(d)
@@ -251,7 +251,7 @@ private fun DebtCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(debt.description, style = MaterialTheme.typography.titleMedium)
-                    Text("${debt.person} • ${debt.merchant.label}", style = MaterialTheme.typography.bodySmall)
+                    Text("${debt.person} • ${debt.expenseType}", style = MaterialTheme.typography.bodySmall)
                 }
                 StatusChip(debt.isSettled)
             }
@@ -367,23 +367,32 @@ private fun DebtCard(
 private fun DebtFormDialog(
     initial: Debt?,
     people: List<String>,
+    expenseTypes: List<String>,
     onDismiss: () -> Unit,
     onSave: (Debt) -> Unit
 ) {
     var description by remember { mutableStateOf(initial?.description ?: "") }
     var person by remember { mutableStateOf(initial?.person ?: "") }
-    var merchant by remember { mutableStateOf(initial?.merchant ?: Merchant.MERCADO_LIBRE) }
+    var expenseType by remember { mutableStateOf(initial?.expenseType ?: "") }
     var amount by remember { mutableStateOf(initial?.totalAmount?.toString() ?: "") }
     var installments by remember { mutableStateOf(initial?.installments?.toString() ?: "") }
     var startMonth by remember { mutableStateOf(initial?.startMonth ?: StorageProvider.currentMonth()) }
     var interestFree by remember { mutableStateOf(initial?.interestFree ?: true) }
-    var menuOpen by remember { mutableStateOf(false) }
+
     var personMenuOpen by remember { mutableStateOf(false) }
     var personInput by remember { mutableStateOf("") }
 
+    var expenseMenuOpen by remember { mutableStateOf(false) }
+    var addingNewExpense by remember { mutableStateOf(false) }
+    var expenseInput by remember { mutableStateOf("") }
+
     val amountValue = amount.replace(",", ".").toDoubleOrNull()
     val installmentsValue = installments.toIntOrNull()
-    val valid = description.isNotBlank() && person.trim().length >= 2 && amountValue != null && amountValue > 0 &&
+    val effectiveExpense = expenseType.trim().ifBlank { expenseInput.trim() }
+    val valid = description.isNotBlank() &&
+            person.trim().length >= 2 &&
+            effectiveExpense.length >= 2 &&
+            amountValue != null && amountValue > 0 &&
             installmentsValue != null && installmentsValue >= 1
 
     AlertDialog(
@@ -400,7 +409,7 @@ private fun DebtFormDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Selector de persona con ExposedDropdownMenu
+                // ---- Selector de persona ----
                 ExposedDropdownMenuBox(
                     expanded = personMenuOpen,
                     onExpandedChange = { personMenuOpen = !personMenuOpen }
@@ -411,7 +420,8 @@ private fun DebtFormDialog(
                         readOnly = true,
                         label = { Text("Persona") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = personMenuOpen) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                        modifier = Modifier.fillMaxWidth()
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                     )
                     ExposedDropdownMenu(
                         expanded = personMenuOpen,
@@ -431,7 +441,6 @@ private fun DebtFormDialog(
                     }
                 }
 
-                // Si eligió "Agregar nueva" o está vacío, mostrar campo de texto
                 if (person.isEmpty() || !people.contains(person)) {
                     OutlinedTextField(
                         personInput, { personInput = it },
@@ -449,29 +458,63 @@ private fun DebtFormDialog(
                     }
                 }
 
-                // Selector de tienda con ExposedDropdownMenu
+                // ---- Selector de tipo de gasto ----
                 ExposedDropdownMenuBox(
-                    expanded = menuOpen,
-                    onExpandedChange = { menuOpen = !menuOpen }
+                    expanded = expenseMenuOpen,
+                    onExpandedChange = { expenseMenuOpen = !expenseMenuOpen }
                 ) {
                     OutlinedTextField(
-                        value = merchant.label,
+                        value = expenseType.ifEmpty { "Seleccionar gasto" },
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Tienda") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuOpen) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                        label = { Text("Tipo de gasto") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expenseMenuOpen) },
+                        modifier = Modifier.fillMaxWidth()
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                     )
                     ExposedDropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false }
+                        expanded = expenseMenuOpen,
+                        onDismissRequest = { expenseMenuOpen = false }
                     ) {
-                        Merchant.entries.forEach { m ->
+                        expenseTypes.forEach { e ->
                             DropdownMenuItem(
-                                text = { Text(m.label) },
-                                onClick = { merchant = m; menuOpen = false }
+                                text = { Text(e) },
+                                onClick = {
+                                    expenseType = e
+                                    addingNewExpense = false
+                                    expenseInput = ""
+                                    expenseMenuOpen = false
+                                }
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("+ Agregar nuevo") },
+                            onClick = {
+                                addingNewExpense = true
+                                expenseType = ""
+                                expenseInput = ""
+                                expenseMenuOpen = false
+                            }
+                        )
+                    }
+                }
+
+                if (addingNewExpense || expenseType.isEmpty()) {
+                    OutlinedTextField(
+                        expenseInput, { expenseInput = it },
+                        label = { Text("Tipo de gasto (ej. Amazon, Berta, Luz)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = {
+                        if (expenseInput.trim().length >= 2) {
+                            expenseType = expenseInput.trim()
+                            expenseInput = ""
+                            addingNewExpense = false
+                        }
+                    }, enabled = expenseInput.trim().length >= 2) {
+                        Text("Guardar gasto")
                     }
                 }
 
@@ -513,7 +556,7 @@ private fun DebtFormDialog(
                     base.copy(
                         description = description.trim(),
                         person = person.trim(),
-                        merchant = merchant,
+                        expenseType = effectiveExpense,
                         totalAmount = amountValue!!,
                         installments = installmentsValue!!,
                         startMonth = startMonth.trim(),
